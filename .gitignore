@@ -1,23 +1,32 @@
-.pio/
-ESP32Encoder/
-include/README
-lib/README
-test/README
-build/
-cmake-build-*/
+# 빌드 결과물
+/build/
+/cmake-build-*/
+*.o
+*.a
+*.elf
+*.bin
+*.hex
+*.map
+*.su
+compile_commands.json
 
+# IDE와 개인 설정
 .idea/
 .vscode/
-.run/
 CMakeUserPresets.json
+.mxproject
+
+# 인증 정보와 임시 파일
 .env
 .env.*
 !.env.example
 *.pem
 *.key
 __pycache__/
-*.py[cod]
 .DS_Store
 *.swp
 *.swo
 *~
+
+# 로컬 에이전트 지침
+AGENTS.md
