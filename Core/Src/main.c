@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <string.h>
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -171,11 +172,31 @@ int main(void) {
         /* USER CODE END WHILE */
 
         /* USER CODE BEGIN 3 */
+        const uint32_t tim3Count = __HAL_TIM_GET_COUNTER(&htim3);
+        const uint32_t tim8Count = __HAL_TIM_GET_COUNTER(&htim8);
+        static uint32_t lastEncoderTxTick = 0;
+        static char encoderLine[64];
+        const uint32_t now = HAL_GetTick();
+        if (now - lastEncoderTxTick >= 100u && HAL_UART_GetState(&huart3) == HAL_UART_STATE_READY) {
+            snprintf(encoderLine, sizeof(encoderLine), "encoder,left,%lu,right,%lu,ms,%lu\n",
+                     static_cast<unsigned long>(tim3Count),
+                     static_cast<unsigned long>(tim8Count),
+                     static_cast<unsigned long>(now));
+
+            if (HAL_UART_Transmit_IT(&huart3, (const uint8_t *) encoderLine, (uint16_t) strlen(encoderLine)) ==
+                HAL_OK) {
+                lastEncoderTxTick = now;
+            }
+        }
+
         if (HAL_UART_Receive(&huart3, &rxByte, 1, 10) == HAL_OK) {
             commandBuffer[commandLength] = '\0';
             if (rxByte == '\n') {
                 if (strcmp(commandBuffer, "motor_command,forward") == 0) {
                     driveCommand = DriveCommand::Forward;
+                    lastMotorCommandTick = HAL_GetTick();
+                } else if (strcmp(commandBuffer, "motor_command,backward") == 0) {
+                    driveCommand = DriveCommand::Backward;
                     lastMotorCommandTick = HAL_GetTick();
                 }
                 commandLength = 0;
@@ -188,23 +209,25 @@ int main(void) {
             driveCommand = DriveCommand::Stop;
         }
         if (driveCommand == DriveCommand::Forward) {
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
+
+            // 양쪽 바퀴를 전진 방향으로 구동
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 30);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 50);
+            HAL_GPIO_WritePin(LD1_GPIO_Port, LD1_Pin, GPIO_PIN_SET);
+        } else if (driveCommand == DriveCommand::Stop) {
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 0);
+        } else if (driveCommand == DriveCommand::Backward) {
             __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
             __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 0);
 
             __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 30);
             __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 39);
             HAL_GPIO_WritePin(LD1_GPIO_Port, LD1_Pin, GPIO_PIN_SET);
-            HAL_UART_Transmit(&huart3, (uint8_t *) "forward\n", 8, 100);
-
-        } else if (driveCommand == DriveCommand::Stop) {
-            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
-            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
-            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
-            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 0);
-            HAL_UART_Transmit(&huart3, (uint8_t *) "stop\n", 5, 100);
-            HAL_GPIO_WritePin(LD1_GPIO_Port, LD1_Pin, GPIO_PIN_RESET);
-
-        } else if (driveCommand == DriveCommand::Backward) {
         }
         // GPIO_PinState buttonState = HAL_GPIO_ReadPin(USER_Btn_GPIO_Port, USER_Btn_Pin);
         //
@@ -412,7 +435,7 @@ static void MX_TIM3_Init(void) {
     htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
     sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
-    sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+    sConfig.IC1Polarity = TIM_ICPOLARITY_FALLING;
     sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
     sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
     sConfig.IC1Filter = 0;
@@ -511,7 +534,7 @@ static void MX_TIM8_Init(void) {
     htim8.Init.RepetitionCounter = 0;
     htim8.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
     sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
-    sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+    sConfig.IC1Polarity = TIM_ICPOLARITY_FALLING;
     sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
     sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
     sConfig.IC1Filter = 0;
