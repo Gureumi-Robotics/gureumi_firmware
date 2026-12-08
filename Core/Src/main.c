@@ -199,6 +199,10 @@ int main(void) {
                     driveCommand = DriveCommand::Backward;
                     lastMotorCommandTick = HAL_GetTick();
                 }
+                if (strcmp(commandBuffer, "mode_command,manual") == 0) {
+                    driveCommand = DriveCommand::Stop;
+                } else if (strcmp(commandBuffer, "mode_command,auto") == 0) {
+                }
                 commandLength = 0;
             } else if (commandLength < sizeof(commandBuffer) - 1) {
                 commandBuffer[commandLength] = rxByte;
