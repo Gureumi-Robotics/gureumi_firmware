@@ -177,6 +177,19 @@ int main(void) {
         static uint32_t lastEncoderTxTick = 0;
         static char encoderLine[64];
         const uint32_t now = HAL_GetTick();
+        // 마지막 전송 시각, 보낼 메시지
+        static uint32_t lastHeartbeatTxTick = 0;
+        static constexpr uint8_t heartbeat[] = "stm32_heartbeat\n";
+        // 1초 지나면 하트비트 전송 시도
+        if (now - lastHeartbeatTxTick >= 1000U) {
+            if (HAL_UART_Transmit_IT(
+                    &huart3,
+                    heartbeat,
+                    (sizeof(heartbeat) - 1U)
+                ) == HAL_OK) {
+                lastHeartbeatTxTick = now;
+            }
+        }
         if (now - lastEncoderTxTick >= 100u && HAL_UART_GetState(&huart3) == HAL_UART_STATE_READY) {
             snprintf(encoderLine, sizeof(encoderLine), "encoder,left,%lu,right,%lu,ms,%lu\n",
                      static_cast<unsigned long>(tim3Count),
@@ -214,11 +227,11 @@ int main(void) {
         }
         if (driveCommand == DriveCommand::Forward) {
             __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0);
-            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 0);
 
             // 양쪽 바퀴를 전진 방향으로 구동
-            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 30);
-            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 50);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 25);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 50);
             HAL_GPIO_WritePin(LD1_GPIO_Port, LD1_Pin, GPIO_PIN_SET);
         } else if (driveCommand == DriveCommand::Stop) {
             __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
@@ -227,10 +240,10 @@ int main(void) {
             __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 0);
         } else if (driveCommand == DriveCommand::Backward) {
             __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
-            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
 
             __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 30);
-            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 39);
+            __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_4, 50);
             HAL_GPIO_WritePin(LD1_GPIO_Port, LD1_Pin, GPIO_PIN_SET);
         }
         // GPIO_PinState buttonState = HAL_GPIO_ReadPin(USER_Btn_GPIO_Port, USER_Btn_Pin);
