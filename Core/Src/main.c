@@ -74,12 +74,18 @@ TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
 TIM_HandleTypeDef htim8;
+TIM_HandleTypeDef htim9;
 
 UART_HandleTypeDef huart3;
 
 PCD_HandleTypeDef hpcd_USB_OTG_FS;
 
 /* USER CODE BEGIN PV */
+volatile uint16_t ultrasonicEchoStart = 0; // echo 상승 타이머
+volatile float ultrasonicDistanceCm = 0.0f; //초음파 측정 거리 (cm)
+volatile uint16_t ultrasonicEchoTimeUs = 0; // echo 유지시간
+volatile uint32_t ultrasonicSequence = 0;
+volatile bool ultrasonicWaitingForFall = false; // 하강 신호 대기 여부,
 
 /* USER CODE END PV */
 
@@ -104,7 +110,10 @@ static void MX_TIM1_Init(void);
 
 static void MX_TIM4_Init(void);
 
+static void MX_TIM9_Init(void);
+
 /* USER CODE BEGIN PFP */
+void triggerUltrasonic();
 
 /* USER CODE END PFP */
 
@@ -150,12 +159,14 @@ int main(void) {
     MX_TIM8_Init();
     MX_TIM1_Init();
     MX_TIM4_Init();
+    MX_TIM9_Init();
     /* USER CODE BEGIN 2 */
     DriveCommand driveCommand = DriveCommand::Stop;
     uint32_t lastMotorCommandTick = HAL_GetTick();
     HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
     HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
     HAL_TIM_Encoder_Start(&htim8, TIM_CHANNEL_ALL);
+    HAL_TIM_IC_Start_IT(&htim9, TIM_CHANNEL_1);
     uint8_t rxByte = 0;
     char commandBuffer[64] = {0};
     uint32_t commandLength = 0;
@@ -177,6 +188,12 @@ int main(void) {
         static uint32_t lastEncoderTxTick = 0;
         static char encoderLine[64];
         const uint32_t now = HAL_GetTick();
+        static uint32_t lastUltrasonicTick = 0;
+        // 초음파 센서 1개, 60ms 주기로 측정
+        if (now - lastUltrasonicTick >= 60U) {
+            triggerUltrasonic();
+            lastUltrasonicTick = now;
+        }
         // 마지막 전송 시각, 보낼 메시지
         static uint32_t lastHeartbeatTxTick = 0;
         static constexpr uint8_t heartbeat[] = "stm32_heartbeat\n";
@@ -195,10 +212,36 @@ int main(void) {
                      static_cast<unsigned long>(tim3Count),
                      static_cast<unsigned long>(tim8Count),
                      static_cast<unsigned long>(now));
-
             if (HAL_UART_Transmit_IT(&huart3, (const uint8_t *) encoderLine, (uint16_t) strlen(encoderLine)) ==
                 HAL_OK) {
                 lastEncoderTxTick = now;
+            }
+        }
+        // 초음파 거리 UART 전송
+        static uint32_t lastUltrasonicSequence = 0;
+        static char ultrasonicLine[64];
+
+        if (ultrasonicSequence != lastUltrasonicSequence &&
+            HAL_UART_GetState(&huart3) == HAL_UART_STATE_READY) {
+
+            const uint32_t sequence = ultrasonicSequence;
+
+            // 소수점 둘째 자리까지 전송하기 위해 100배 변환
+            const auto distance = static_cast<unsigned long>(
+                ultrasonicDistanceCm * 100.0f + 0.5f
+            );
+
+            snprintf(ultrasonicLine, sizeof(ultrasonicLine),
+                     "ultrasonic,distance_cm,%lu.%02lu\n",
+                     distance / 100UL,
+                     distance % 100UL);
+
+            if (HAL_UART_Transmit_IT(
+                    &huart3,
+                    reinterpret_cast<const uint8_t *>(ultrasonicLine),
+                    static_cast<uint16_t>(strlen(ultrasonicLine))
+                ) == HAL_OK) {
+                lastUltrasonicSequence = sequence;
             }
         }
 
@@ -261,7 +304,8 @@ int main(void) {
   * @brief System Clock Configuration
   * @retval None
   */
-void SystemClock_Config(void) {
+void SystemClock_Config(void)
+{
     RCC_OscInitTypeDef RCC_OscInitStruct = {0};
     RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
@@ -315,7 +359,8 @@ void SystemClock_Config(void) {
   * @param None
   * @retval None
   */
-static void MX_ETH_Init(void) {
+static void MX_ETH_Init(void)
+{
     /* USER CODE BEGIN ETH_Init 0 */
 
     /* USER CODE END ETH_Init 0 */
@@ -360,7 +405,8 @@ static void MX_ETH_Init(void) {
   * @param None
   * @retval None
   */
-static void MX_TIM1_Init(void) {
+static void MX_TIM1_Init(void)
+{
     /* USER CODE BEGIN TIM1_Init 0 */
 
     /* USER CODE END TIM1_Init 0 */
@@ -434,7 +480,8 @@ static void MX_TIM1_Init(void) {
   * @param None
   * @retval None
   */
-static void MX_TIM3_Init(void) {
+static void MX_TIM3_Init(void)
+{
     /* USER CODE BEGIN TIM3_Init 0 */
 
     /* USER CODE END TIM3_Init 0 */
@@ -478,7 +525,8 @@ static void MX_TIM3_Init(void) {
   * @param None
   * @retval None
   */
-static void MX_TIM4_Init(void) {
+static void MX_TIM4_Init(void)
+{
     /* USER CODE BEGIN TIM4_Init 0 */
 
     /* USER CODE END TIM4_Init 0 */
@@ -532,7 +580,8 @@ static void MX_TIM4_Init(void) {
   * @param None
   * @retval None
   */
-static void MX_TIM8_Init(void) {
+static void MX_TIM8_Init(void)
+{
     /* USER CODE BEGIN TIM8_Init 0 */
 
     /* USER CODE END TIM8_Init 0 */
@@ -574,11 +623,57 @@ static void MX_TIM8_Init(void) {
 }
 
 /**
+  * @brief TIM9 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM9_Init(void)
+{
+    /* USER CODE BEGIN TIM9_Init 0 */
+
+    /* USER CODE END TIM9_Init 0 */
+
+    TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+    TIM_IC_InitTypeDef sConfigIC = {0};
+
+    /* USER CODE BEGIN TIM9_Init 1 */
+
+    /* USER CODE END TIM9_Init 1 */
+    htim9.Instance = TIM9;
+    htim9.Init.Prescaler = 95;
+    htim9.Init.CounterMode = TIM_COUNTERMODE_UP;
+    htim9.Init.Period = 65535;
+    htim9.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    htim9.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    if (HAL_TIM_Base_Init(&htim9) != HAL_OK) {
+        Error_Handler();
+    }
+    sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+    if (HAL_TIM_ConfigClockSource(&htim9, &sClockSourceConfig) != HAL_OK) {
+        Error_Handler();
+    }
+    if (HAL_TIM_IC_Init(&htim9) != HAL_OK) {
+        Error_Handler();
+    }
+    sConfigIC.ICPolarity = TIM_INPUTCHANNELPOLARITY_RISING;
+    sConfigIC.ICSelection = TIM_ICSELECTION_DIRECTTI;
+    sConfigIC.ICPrescaler = TIM_ICPSC_DIV1;
+    sConfigIC.ICFilter = 0;
+    if (HAL_TIM_IC_ConfigChannel(&htim9, &sConfigIC, TIM_CHANNEL_1) != HAL_OK) {
+        Error_Handler();
+    }
+    /* USER CODE BEGIN TIM9_Init 2 */
+
+    /* USER CODE END TIM9_Init 2 */
+}
+
+/**
   * @brief USART3 Initialization Function
   * @param None
   * @retval None
   */
-static void MX_USART3_UART_Init(void) {
+static void MX_USART3_UART_Init(void)
+{
     /* USER CODE BEGIN USART3_Init 0 */
 
     /* USER CODE END USART3_Init 0 */
@@ -609,7 +704,8 @@ static void MX_USART3_UART_Init(void) {
   * @param None
   * @retval None
   */
-static void MX_USB_OTG_FS_PCD_Init(void) {
+static void MX_USB_OTG_FS_PCD_Init(void)
+{
     /* USER CODE BEGIN USB_OTG_FS_Init 0 */
 
     /* USER CODE END USB_OTG_FS_Init 0 */
@@ -640,26 +736,37 @@ static void MX_USB_OTG_FS_PCD_Init(void) {
   * @param None
   * @retval None
   */
-static void MX_GPIO_Init(void) {
+static void MX_GPIO_Init(void)
+{
     GPIO_InitTypeDef GPIO_InitStruct = {0};
     /* USER CODE BEGIN MX_GPIO_Init_1 */
 
     /* USER CODE END MX_GPIO_Init_1 */
 
     /* GPIO Ports Clock Enable */
+    __HAL_RCC_GPIOE_CLK_ENABLE();
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOH_CLK_ENABLE();
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
-    __HAL_RCC_GPIOE_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_GPIOG_CLK_ENABLE();
+
+    /*Configure GPIO pin Output Level */
+    HAL_GPIO_WritePin(ULTRASONIC_1_TRIG_GPIO_Port, ULTRASONIC_1_TRIG_Pin, GPIO_PIN_RESET);
 
     /*Configure GPIO pin Output Level */
     HAL_GPIO_WritePin(GPIOB, LD1_Pin | LD3_Pin | LD2_Pin, GPIO_PIN_RESET);
 
     /*Configure GPIO pin Output Level */
     HAL_GPIO_WritePin(USB_PowerSwitchOn_GPIO_Port, USB_PowerSwitchOn_Pin, GPIO_PIN_RESET);
+
+    /*Configure GPIO pin : ULTRASONIC_1_TRIG_Pin */
+    GPIO_InitStruct.Pin = ULTRASONIC_1_TRIG_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(ULTRASONIC_1_TRIG_GPIO_Port, &GPIO_InitStruct);
 
     /*Configure GPIO pin : USER_Btn_Pin */
     GPIO_InitStruct.Pin = USER_Btn_Pin;
@@ -693,12 +800,67 @@ static void MX_GPIO_Init(void) {
 }
 
 /* USER CODE BEGIN 4 */
+void triggerUltrasonic()
+{
+    // TRIG pin HIGH 출력
+    HAL_GPIO_WritePin(ULTRASONIC_1_TRIG_GPIO_Port, ULTRASONIC_1_TRIG_Pin, GPIO_PIN_SET);
+    // 현재 타이머 값 저장
+    const auto startTime = static_cast<uint16_t>(__HAL_TIM_GET_COUNTER(&htim9));
+    // 10us가 지날 때 까지 대기
+    while (static_cast<uint16_t>(__HAL_TIM_GET_COUNTER(&htim9) - startTime) < 10U) {
+    }
+    // TRIG 핀 LOW 출력
+    HAL_GPIO_WritePin(ULTRASONIC_1_TRIG_GPIO_Port, ULTRASONIC_1_TRIG_Pin, GPIO_PIN_RESET);
+}
+
+/* 동작 순서
+상승 신호 감지
+    ↓
+시작 시각 저장 (1000)
+    ↓
+하강 신호 감지로 변경
+    ↓
+하강 신호 감지 (6800)
+    ↓
+유지 시간 계산 (6800 - 1000 = 5800µs)
+    ↓
+상승 신호 감지로 복귀 *
+*/
+void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance != TIM9 || htim->Channel != HAL_TIM_ACTIVE_CHANNEL_1) {
+        return;
+    }
+    // 신호 감지 순간 타이머 값
+    const auto captureTime = static_cast<uint16_t>(
+        HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1)
+    );
+
+    if (!ultrasonicWaitingForFall) {
+        ultrasonicEchoStart = captureTime;
+        ultrasonicWaitingForFall = true;
+
+        // 다음에는 하강 신호 감지
+        __HAL_TIM_SET_CAPTUREPOLARITY(htim, TIM_CHANNEL_1, TIM_INPUTCHANNELPOLARITY_FALLING);
+    } else {
+        // 하강 신호 감지 및 유지 시간 계산
+        ultrasonicEchoTimeUs = static_cast<uint16_t>(captureTime - ultrasonicEchoStart);
+        // 초음파 왕복 시간을 거리(cm)로 변환
+        ultrasonicDistanceCm = ultrasonicEchoTimeUs / 58.0f;
+        // 측정 완료 번호 증가
+        ultrasonicSequence = ultrasonicSequence + 1;
+        ultrasonicWaitingForFall = false;
+        // 다음 측정 위해 상승 시간 감지 복귀
+        __HAL_TIM_SET_CAPTUREPOLARITY(htim, TIM_CHANNEL_1, TIM_INPUTCHANNELPOLARITY_RISING);
+    }
+}
 
 /* USER CODE END 4 */
 
 /* MPU Configuration */
 
-void MPU_Config(void) {
+void MPU_Config(void)
+{
     MPU_Region_InitTypeDef MPU_InitStruct = {0};
 
     /* Disables the MPU */
@@ -727,7 +889,8 @@ void MPU_Config(void) {
   * @brief  This function is executed in case of error occurrence.
   * @retval None
   */
-void Error_Handler(void) {
+void Error_Handler(void)
+{
     /* USER CODE BEGIN Error_Handler_Debug */
     /* User can add his own implementation to report the HAL error return state */
     __disable_irq();

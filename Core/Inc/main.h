@@ -59,6 +59,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define ULTRASONIC_1_TRIG_Pin GPIO_PIN_4
+#define ULTRASONIC_1_TRIG_GPIO_Port GPIOE
+#define ULTRASONIC_1_ECHO_Pin GPIO_PIN_5
+#define ULTRASONIC_1_ECHO_GPIO_Port GPIOE
 #define USER_Btn_Pin GPIO_PIN_13
 #define USER_Btn_GPIO_Port GPIOC
 #define MCO_Pin GPIO_PIN_0
